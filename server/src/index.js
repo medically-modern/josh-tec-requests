@@ -4,6 +4,21 @@ const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const multer = require('multer');
+const { installCrashAlerts, startupFailed, alert, onceEvery, routeShape, safeError, watchedPass } = require('./alerts');
+
+// A crash pushes one alert with its error, then exits 1 as before (alerts.js).
+installCrashAlerts();
+
+// Required config missing: alert, then exit 1 as before (db.js would exit on a missing DATABASE_URL the
+// moment it is required, before any alert could go out, so the check runs here first). The top-level
+// return stops this module from going on to start the server.
+const missingConfig = ['DATABASE_URL', 'ADMIN_KEY'].filter((name) => !process.env[name]);
+if (missingConfig.length) {
+  console.error(`FATAL: ${missingConfig.join(', ')} not set — refusing to start`);
+  startupFailed('refusing to start: required config missing', `Not set: ${missingConfig.join(', ')}`);
+  return;
+}
+
 const { pool, migrate, nextTicket } = require('./db');
 const { emailMode, sendEmail, senderAddress, receiptEmail, completionEmail, adminNewRequestEmail, followupEmail } = require('./email');
 const { imapConfigured, syncInbox } = require('./imap');
@@ -1114,9 +1129,21 @@ app.use('/api/admin', rateLimit('admin', 240, 60000), admin);
 // ---------------------------------------------------------------------------
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 
+const requestFailedOnce = onceEvery();
+
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
   console.error('Unhandled error:', err);
+  // A request that failed on our side (a ticket not saved, an update lost) alerts once per route an hour.
+  // The route only: never the URL's ids, the body or the submitter.
+  const route = `${req.method} ${routeShape(req.originalUrl || req.url)}`;
+  if (requestFailedOnce(route)) {
+    alert(`request failed: ${route}`, `Answered 500. Error: ${safeError(err)}`, {
+      kind: 'request-failed', level: 'error',
+      impact: 'The person got "Something went wrong" and what they did (submit, update, reply) was not saved.',
+      check: 'Railway logs for service-desk-api around the alert (the stack), then GET /api/health',
+    });
+  }
   res.status(500).json({ error: 'Something went wrong on our side — please try again.' });
 });
 
@@ -1128,11 +1155,21 @@ migrate()
     // Poll the mailbox for submitter replies on a timer (in addition to the
     // on-demand sync when the admin opens a ticket).
     if (imapConfigured()) {
-      setTimeout(() => syncInbox(pool).catch(() => {}), 15000).unref();
-      setInterval(() => syncInbox(pool).catch(() => {}), 180000).unref();
+      // A sync that keeps failing alerts (3 in a row, every 6 h, once on recovery), not just logs.
+      // syncInbox never throws; a result with ok: false is the failure.
+      const inboxPass = watchedPass('Inbox reply sync', async () => {
+        const r = await syncInbox(pool);
+        if (r && r.ok === false && r.configured !== false) throw new Error(r.reason || 'sync failed');
+        return r;
+      }, {
+        impact: 'Submitter replies to ticket emails are not reaching the tickets.',
+        check: 'Railway logs for "IMAP sync failed", then the IMAP_* login (mailbox password, app password)',
+      });
+      setTimeout(inboxPass, 15000).unref();
+      setInterval(inboxPass, 180000).unref();
     }
   })
   .catch((err) => {
     console.error('FATAL: could not initialize database:', err);
-    process.exit(1);
+    startupFailed('could not initialize the database', `Error: ${safeError(err)}`);
   });

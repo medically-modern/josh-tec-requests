@@ -6,6 +6,10 @@
 // prefilled mailto: link instead, so notifications still go out with one click.
 
 const crypto = require('crypto');
+const { alert, onceEvery, safeError } = require('./alerts');
+
+// One alert per send mode an hour while sending fails (alerts.js; no addresses, no ticket text).
+const sendFailedOnce = onceEvery();
 
 const EMAIL_FROM = process.env.EMAIL_FROM || 'Medically Modern Service Desk <onboarding@resend.dev>';
 
@@ -98,6 +102,13 @@ async function sendEmail(message) {
     return { mode, sent: true, messageId, mailto };
   } catch (err) {
     console.error(`Email send failed (${mode}):`, err.message);
+    if (sendFailedOnce(mode)) {
+      alert(`email not sent (${mode})`, `Error: ${safeError(err)}`, {
+        kind: 'email-send-failed', level: 'error',
+        impact: 'A ticket email (receipt, new-ticket notice, follow-up or completion) did not go out; nothing retries it. More may fail this hour without another alert.',
+        check: 'Railway logs for "Email send failed", then the Resend / SMTP account and its key',
+      });
+    }
     return { mode, sent: false, error: err.message, mailto };
   }
 }
