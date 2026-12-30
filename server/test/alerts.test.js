@@ -91,3 +91,19 @@ test('every kind sent from src has a runbook entry with all six parts', () => {
     }
   }
 });
+
+test('the inbox alert waits 10 passes, and a shorter drop says nothing', async () => {
+  const r = recorder(); let fail = true;
+  const pass = watchedPass('Inbox reply sync', async () => { if (fail) throw new Error('x'); return 'ok'; }, { failsBeforeAlert: 10, send: r.send });
+  for (let i = 0; i < 9; i++) await pass();
+  fail = false; await pass(); assert.equal(r.sent.length, 0);
+  fail = true; for (let i = 0; i < 10; i++) await pass();
+  assert.equal(r.sent.length, 1);
+});
+
+test('imapReason says what the mail server answered', () => {
+  const { imapReason } = require('../src/imap');
+  assert.equal(imapReason(Object.assign(new Error('Command failed'), { serverResponseCode: 'UNAVAILABLE', responseText: 'Try later' })), 'Command failed (UNAVAILABLE Try later)');
+  assert.equal(imapReason(Object.assign(new Error('Command failed'), { authenticationFailed: true })), 'Command failed [login refused]');
+  assert.equal(imapReason(new Error('timeout')), 'timeout');
+});

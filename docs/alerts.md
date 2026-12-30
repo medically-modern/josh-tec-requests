@@ -46,7 +46,7 @@ most: never a submitter's name, email or a patient.
 - **Claude Code:** "Read the last email-send-failed alert from service-desk-api and the Railway logs for 'Email send failed'; why is email failing?"
 
 ## timer-pass-failing
-- **What it means:** the inbox reply sync (every 3 min) failed 3 times in a row; it says so again every 6 h while it keeps failing.
+- **What it means:** the inbox reply sync (every 3 min) failed 10 times in a row (about 30 min; shorter drops recover by themselves and only log); it says so again every 6 h while it keeps failing.
 - **Impact:** submitter replies to ticket emails are not reaching the tickets.
 - **Is it us?** Usually the mailbox login (IMAP password, app password) or the mail host.
 - **Do:** read "Last error" in the alert and the Railway logs for "IMAP sync failed"; fix the login.

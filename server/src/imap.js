@@ -68,6 +68,14 @@ function addrList(obj) {
   return obj.value.map((v) => v.address).filter(Boolean).join(', ').slice(0, 300);
 }
 
+// imapflow's message is often just "Command failed"; what the mail server said
+// is on the error itself (responseText, serverResponseCode).
+function imapReason(err) {
+  const said = [err && err.serverResponseCode, err && err.responseText].filter(Boolean).join(' ');
+  const base = String((err && err.message) || err || 'unknown error');
+  return `${base}${said ? ` (${said})` : ''}${err && err.authenticationFailed ? ' [login refused]' : ''}`;
+}
+
 let syncing = false;
 
 // Scans the mailbox for submitter replies and stores any new ones. Idempotent
@@ -92,7 +100,7 @@ async function syncInbox(pool) {
       try {
         uids = (await client.search({ subject: 'MM-', since }, { uid: true })) || [];
       } catch (err) {
-        return { ok: false, configured: true, reason: `IMAP search failed: ${err.message}` };
+        return { ok: false, configured: true, reason: `IMAP search failed: ${imapReason(err)}` };
       }
 
       for (const uid of uids.slice(-400)) {
@@ -163,12 +171,13 @@ async function syncInbox(pool) {
     }
     return { ok: true, configured: true, ingested, scanned };
   } catch (err) {
-    console.error('IMAP sync failed:', err.message);
-    return { ok: false, configured: true, reason: err.message };
+    const reason = imapReason(err);
+    console.error('IMAP sync failed:', reason);
+    return { ok: false, configured: true, reason };
   } finally {
     syncing = false;
     try { await client.logout(); } catch { try { client.close(); } catch { /* ignore */ } }
   }
 }
 
-module.exports = { imapConfigured, syncInbox };
+module.exports = { imapConfigured, syncInbox, imapReason };

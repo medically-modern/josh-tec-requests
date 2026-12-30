@@ -1155,13 +1155,16 @@ migrate()
     // Poll the mailbox for submitter replies on a timer (in addition to the
     // on-demand sync when the admin opens a ticket).
     if (imapConfigured()) {
-      // A sync that keeps failing alerts (3 in a row, every 6 h, once on recovery), not just logs.
+      // A sync that keeps failing alerts (10 in a row, every 6 h, once on recovery), not just logs.
+      // 10 passes = about 30 min: the mail host drops out for 9-15 min and comes back by itself, and the next
+      // pass picks up everything missed (Dec 26-30 2026: five alerts, all recovered alone).
       // syncInbox never throws; a result with ok: false is the failure.
       const inboxPass = watchedPass('Inbox reply sync', async () => {
         const r = await syncInbox(pool);
         if (r && r.ok === false && r.configured !== false) throw new Error(r.reason || 'sync failed');
         return r;
       }, {
+        failsBeforeAlert: 10,
         impact: 'Submitter replies to ticket emails are not reaching the tickets.',
         check: 'Railway logs for "IMAP sync failed", then the IMAP_* login (mailbox password, app password)',
       });
